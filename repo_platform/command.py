@@ -7,7 +7,6 @@ import json
 import sys
 from typing import Callable
 
-from native_checkout_project import selection_digest
 from personal_checkout_inventory import Inventory, Refused
 from physical_checkout_binding import OwnerPhysicalBindings
 from repo_platform.adoption import preview
@@ -39,12 +38,12 @@ def run(argv, *, owner: OwnerSession, output=None, errors=None):
     parser = argparse.ArgumentParser(prog="repo-platform")
     commands = parser.add_subparsers(dest="command", required=True)
     for verb, summary in (
-        ("preview", "check one explicitly selected Codex checkout without recording an adoption"),
-        ("adopt", "qualify and record one explicitly selected Codex checkout"),
+        ("preview", "check a Dev-admitted checkout without recording an adoption"),
+        ("adopt", "qualify and record a Dev-admitted checkout"),
     ):
         selection = commands.add_parser(verb, help=summary)
         selection.add_argument("checkout", help="absolute path of the selected checkout")
-        selection.add_argument("--project-id", required=True, help="registered Codex project ID")
+        selection.add_argument("--project-id", help="also verify this registered Codex project")
         selection.add_argument("--thread-id", help="Codex chat ID for a linked checkout")
         selection.add_argument("--repository-id", type=int, help="expected immutable GitHub repository ID")
         selection.add_argument("--expected-title", help="display title to compare with the live Codex project")
@@ -67,17 +66,16 @@ def run(argv, *, owner: OwnerSession, output=None, errors=None):
 
         if args.command == "preview":
             def verify_preview(deadline):
-                def begin_attempt(_version):
+                def begin_attempt(_version, selected, *, checkout_identity, path_evidence):
                     if isinstance(owner.results, AdoptionResults):
-                        selected = selection_digest(args.project_id, args.checkout, args.thread_id)
-                        check_github_cooldown(owner.results.path, selected)
+                        check_github_cooldown(owner.results.path, selected, checkout_identity=checkout_identity)
                     return deadline
 
                 return verify(deadline, begin_attempt)
 
-            result = read_only_preview(verify_preview)
+            result = read_only_preview(verify_preview, native=args.project_id is not None)
         else:
-            result = _adopt(owner, args, verify)
+            result = _adopt(owner, verify, native=args.project_id is not None)
     except DiscoveryRepairRequired as error:
         print(f"Checkout preview could not qualify discovery. {error}. "
               "Run adopt to request a refresh through the Skills owner.",
@@ -95,12 +93,11 @@ def run(argv, *, owner: OwnerSession, output=None, errors=None):
     return 0
 
 
-def _adopt(owner, args, verify):
+def _adopt(owner, verify, *, native):
     if not isinstance(owner.results, AdoptionResults):
         raise Refused("the Dev owner session has no private adoption result store")
     if owner.skills_repair is not None and not isinstance(owner.skills_repair, SkillsRepair):
         raise Refused("the Dev owner session has an invalid Skills repair binding")
-    selected = selection_digest(args.project_id, args.checkout, args.thread_id)
 
     def refreshed_snapshot(version, expires, *, material=False):
         return owner.discovery.refreshed_reference(owner.inventory, version, owner.physical, expires, material=material)
@@ -110,6 +107,6 @@ def _adopt(owner, args, verify):
         repair = partial(owner.skills_repair.refresh, owner.discovery, inventory=owner.inventory,
                          operation=owner.operation, physical=owner.physical)
 
-    recovery = RecoveryCase(owner.results.path, selected, owner.discovery.projection,
-                            owner.discovery.skills_revision, owner.operation, refreshed_snapshot)
+    recovery = RecoveryCase(owner.results.path, owner.discovery.projection,
+                            owner.discovery.skills_revision, owner.operation, refreshed_snapshot, native=native)
     return recovery.run(partial(verify, results=owner.results), repair_skills=repair)
