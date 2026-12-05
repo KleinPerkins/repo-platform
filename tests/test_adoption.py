@@ -417,6 +417,124 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual({file.name: file.read_bytes() for file in owner.results.path.iterdir()}, prior_results)
         self.assertEqual(gitfile.read_bytes(), prior_gitfile)
 
+    def path_evidence(self, *, legacy=True):
+        # Model the versioned issuer for the reader-first rollout, including
+        # hosted CI whose Dev compatibility pin still predates v2 issuance.
+        current = self.inventory.current_owner_evidence
+
+        def read(operation, *, deadline):
+            scope = current(operation, deadline=deadline)
+            record = json.loads(scope.record)
+            record["schema"] = "dev-checkout-owner-evidence/v2"
+            for binding in scope.bindings:
+                row, = [r for r in record["observations"] if r["checkout"] == binding.checkout]
+                digest = adoption.checkout_selection_digest(binding)
+                project = row.pop("project_id")
+                thread = row.pop("native_thread_id", None)
+                previous = row.pop("native_selection_digest")
+                row.update(checkout_selection_digest=digest, recovery_key=previous if legacy else digest,
+                           checkout_observed_at=row.pop("native_observed_at"),
+                           legacy_project_id=project if legacy else None, legacy_thread_id=thread if legacy else None)
+            raw = encode(record)
+            return replace(scope, record=raw, digest="sha256:" + sha256(raw).hexdigest())
+        return patch.object(self.inventory, "current_owner_evidence", side_effect=read)
+
+    def test_path_preview_and_adoption_preserve_dirty_checkout_and_legacy_result_scope(self):
+        owner = self.command_owner()
+        root = Path(self.linked.checkout)
+        (root / "tracked").write_text("staged")
+        git(root, "add", "tracked")
+        (root / "tracked").write_text("unstaged")
+        (root / "extra").write_text("untracked")
+        def git_state():
+            return ((Path(self.linked.git_directory) / "index").read_bytes(),
+                    (Path(self.linked.common_directory) / "config").read_bytes(), git(root, "rev-parse", "HEAD"),
+                    git(root, "show-ref"), git(root, "diff", "--cached"), git(root, "diff"),
+                    git(root, "ls-files", "--others", "--exclude-standard"), (root / "extra").read_bytes())
+        native_args = ["adopt", str(root), "--project-id", "fixture-project", "--thread-id", "fixture-thread"]
+        self.assertEqual(command.run(native_args, owner=owner, output=StringIO()), 0)
+        file, = owner.results.path.glob("adoption-*.json")
+        saved = file.read_bytes()
+        state = git_state()
+        forbidden = Mock(side_effect=AssertionError("path selection accessed Codex"))
+        with self.path_evidence():
+            for verb in ("preview", "adopt"):
+                output, errors = StringIO(), StringIO()
+                self.assertEqual(command.run([verb, str(root)], owner=replace(owner, read_native=forbidden),
+                                             output=output, errors=errors), 0, errors.getvalue())
+                readback = json.loads(output.getvalue())
+                self.assertNotIn("native_observed_at", readback)
+                self.assertEqual(file.stem, "adoption-" + readback["recovery_key"])
+                self.assertEqual(readback["repository_id"], 73)
+                if verb == "preview":
+                    self.assertEqual(file.read_bytes(), saved)
+                else:
+                    self.assertEqual(json.loads(file.read_bytes())["result"], readback)
+            self.assertEqual(command.run(native_args, owner=owner, output=StringIO()), 0)
+        self.assertEqual(list(owner.results.path.glob("adoption-*.json")), [file])
+        self.assertEqual(git_state(), state)
+        forbidden.assert_not_called()
+
+    def test_new_path_selection_and_explicit_project_share_provider_cooldown(self):
+        owner = self.command_owner()
+        quota = self.github_quota(int(time.time()) + 180)
+        provider = Mock(side_effect=quota)
+        native = Mock(wraps=owner.read_native)
+        owner = replace(owner, read_hosting=provider, read_native=native)
+        with (self.path_evidence(legacy=False),
+              patch.object(github_checkout_provider, "GitHubRateLimited", type(quota), create=True)):
+            for args in (["adopt", self.primary.checkout],
+                         ["preview", self.primary.checkout, "--project-id", "fixture-project"],
+                         ["adopt", self.primary.checkout, "--project-id", "fixture-project"]):
+                errors = StringIO()
+                self.assertEqual(command.run(args, owner=owner, errors=errors), 1)
+                self.assertIn("waiting for GitHub", errors.getvalue())
+        provider.assert_called_once()
+        native.assert_not_called()
+
+    def test_interrupted_native_attempt_budget_survives_path_renewal(self):
+        hosted = Mock(side_effect=KeyboardInterrupt)
+        owner = replace(self.command_owner(), read_hosting=hosted)
+        args = ["adopt", self.primary.checkout]
+        with self.assertRaises(KeyboardInterrupt):
+            command.run([*args, "--project-id", "fixture-project"], owner=owner)
+        case, = owner.results.path.glob("recovery-*.json")
+        previous = json.loads(case.read_bytes())
+        # Replay the layout written by the released native-only reader.
+        previous.pop("checkout_identity")
+        previous.pop("path_evidence")
+        previous["evidence"]["owner_operation"] = "earlier-native-issuance"
+        case.write_bytes(encode(previous))
+        with self.path_evidence(), self.assertRaises(KeyboardInterrupt):
+            command.run(args, owner=owner)
+        resumed = json.loads(case.read_bytes())
+        self.assertEqual((resumed["attempts"], resumed["started_ms"]), (2, previous["started_ms"]))
+        self.assertEqual(resumed["checkout_identity"], adoption.checkout_selection_digest(self.primary))
+        # A renewed native issuer still shares the same operation and deadline.
+        with self.assertRaises(KeyboardInterrupt):
+            command.run([*args, "--project-id", "fixture-project"], owner=owner)
+        self.assertEqual(json.loads(case.read_bytes())["attempts"], 3)
+        with self.path_evidence():
+            error = StringIO()
+            self.assertEqual(command.run(args, owner=owner, errors=error), 1)
+            self.assertIn("Checkout diagnosis required after 3 attempt(s)", error.getvalue())
+        self.assertEqual(hosted.call_count, 3)
+
+    def test_path_selection_requires_fresh_path_evidence_and_rejects_identity_conflicts(self):
+        owner = self.command_owner()
+        forbidden = Mock(side_effect=AssertionError("unexpected provider or native call"))
+        owner = replace(owner, read_native=forbidden, read_hosting=forbidden)
+        errors = StringIO()
+        self.assertEqual(command.run(["adopt", self.primary.checkout], owner=owner, errors=errors), 1)
+        self.assertIn("renew Dev checkout evidence", errors.getvalue())
+        with self.path_evidence():
+            for args in ([self.denied], [self.primary.checkout, "--repository-id", "74"],
+                         [self.primary.checkout, "--project-id", "other-project"],
+                         [self.primary.checkout, "--expected-title", "title"]):
+                self.assertEqual(command.run(["adopt", *args], owner=owner, errors=StringIO()), 1)
+        self.assertFalse(list(owner.results.path.glob("adoption-*.json")))
+        forbidden.assert_not_called()
+
     def test_explicit_command_prints_private_owner_handoff_and_preserves_prior_result(self):
         owner = self.command_owner()
         args = ["adopt", self.linked.checkout, "--project-id", "fixture-project",
@@ -971,6 +1089,15 @@ with patch("repo_platform.adoption_results.os.replace", side_effect=lambda *a, *
             reopened = replace(owner, inventory=Inventory(self.inventory.directory),
                                results=AdoptionResults(owner.results.path))
             self.assertEqual(command.run(args, owner=reopened, output=output, errors=errors), 1)
+            # A v2 renewal changes owner evidence while retaining the same
+            # interrupted repair. Factory must keep the consumed repair.
+            case, = owner.results.path.glob("recovery-*.json")
+            earlier = json.loads(case.read_bytes())
+            earlier["evidence"]["owner_operation"] = "prior-native-issuer"
+            case.write_bytes(encode(earlier))
+            with self.path_evidence():
+                self.assertEqual(command.run(args[:2], owner=reopened, output=output, errors=errors), 1)
+            self.assertEqual(json.loads(case.read_bytes())["attempts"], earlier["attempts"])
         refresh.assert_called_once()
         self.assertEqual(output.getvalue(), "")
         self.assertIn("the owner-supported Skills refresh refused (unavailable)", errors.getvalue())

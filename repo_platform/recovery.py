@@ -66,14 +66,16 @@ def require_github_reset(record):
         raise GitHubResetPending(record["reason"])
 
 
-def check_github_cooldown(path, selection):
+def check_github_cooldown(path, selection, *, checkout_identity):
     """Read this selection's known reset time without opening a publisher."""
     parent = os.fspath(path)
     try:
         outside_repositories(parent)
         with directory(parent) as fd:
             private_dir(fd)
-            require_github_reset(load_record(fd, recovery_name(selection)))
+            record = load_record(fd, recovery_name(selection))
+            check_recovery_identity(record, checkout_identity)
+            require_github_reset(record)
     except GitHubResetPending:
         raise
     except (Refusal, OSError) as error:
@@ -105,7 +107,17 @@ def load_record(fd, name):
     return record
 
 
-def read_only_preview(verify):
+def check_recovery_identity(record, checkout_identity):
+    if record is None:
+        return
+    # Original journals had neither field. Dev has already independently
+    # derived their filename from the current, unambiguous checkout history.
+    if (record.get("checkout_identity", checkout_identity) != checkout_identity
+            or type(record.get("path_evidence", False)) is not bool):
+        raise DiagnosisRequired("The pending recovery does not match the current Dev checkout evidence.")
+
+
+def read_only_preview(verify, *, native=True):
     """Retry transient owner reads within the normal budget, without a journal."""
     expires = monotonic() + BUDGET_SECONDS
     for delay in (0, *DELAYS):
@@ -117,19 +129,21 @@ def read_only_preview(verify):
             return verify(expires)
         except (TransientProviderRead, TransientNativeRead) as error:
             last_error = error
-    raise DiagnosisRequired(
-        f"Codex diagnosis required. {last_error} Check the native project and hosting connections."
-    ) from last_error
+    if native:
+        message = f"Codex diagnosis required. {last_error} Check the native project and hosting connections."
+    else:
+        message = f"Checkout diagnosis required. {last_error} Check the hosting connection."
+    raise DiagnosisRequired(message) from last_error
 
 
 class RecoveryCase:
-    def __init__(self, directory, selection, projection, skills_revision, operation, refreshed_snapshot):
+    def __init__(self, directory, projection, skills_revision, operation, refreshed_snapshot, *, native=True):
         self.directory = os.fspath(directory)
-        self.name = recovery_name(selection)
         self.projection = projection
         self.skills_revision = skills_revision
         self.operation = operation
         self.refreshed_snapshot = refreshed_snapshot
+        self.native = native
         self.started_ms = clock_ms()
         self.deadline = monotonic() + BUDGET_SECONDS
         self.resources = ExitStack()
@@ -167,7 +181,8 @@ class RecoveryCase:
                             self.finish()
                         except OSError as error:
                             raise DiagnosisRequired(
-                                "The adoption result was published. Codex needs to reconcile its retry record."
+                                "The adoption result was published. Codex needs to reconcile its retry record." if self.native
+                                else "The adoption result was published. Dev needs to reconcile its retry record."
                             ) from error
                         return result
             except Refused:
@@ -176,12 +191,16 @@ class RecoveryCase:
             except (Refusal, OSError) as error:
                 raise Refused("the private adoption recovery record could not be maintained safely") from error
 
-    def begin_attempt(self, version):
+    def begin_attempt(self, version, selection, *, checkout_identity, path_evidence):
         """Reserve an attempt after Dev admits the selected path, before external reads."""
+        name = recovery_name(selection)
+        if self.slot is not None and self.slot.name != name:
+            raise DiagnosisRequired("Dev's recovery selection changed during the attempt")
         if self.slot is None:
-            path = os.path.join(self.directory, self.name)
+            path = os.path.join(self.directory, name)
             self.slot = self.resources.enter_context(AdmittedPublisher(path, CASE_LIMIT))
             self.record = load_record(self.slot.fd, self.slot.name)
+        check_recovery_identity(self.record, checkout_identity)
         require_github_reset(self.record)
         if self.record is not None and self.record["state"] == "cooldown":
             # An explicit reset starts a new bounded verification window.
@@ -189,6 +208,15 @@ class RecoveryCase:
         evidence = {"dev_version": list(version), "projection_digest": self.projection.manifest_digest(),
                     "skills_revision": self.skills_revision,
                     "owner_operation": self.operation}
+        if self.record is not None:
+            previous_path = self.record.get("path_evidence", False)
+            switched = previous_path != path_evidence
+            pending = self.record["state"] != "diagnose" or self.record.get("repair_attempted")
+            if self.record["evidence"] != evidence and (switched or (path_evidence and pending)):
+                # Reissuing authority for the same recovery slot must not buy
+                # another attempt, a longer deadline, or a second owner repair.
+                self.record.update(evidence=evidence, checkout_identity=checkout_identity, path_evidence=path_evidence)
+                self.save()
         if self.record is not None and self.record["evidence"] == evidence and self.record["state"] == "diagnose":
             kind = self.record["kind"]
             if kind in {"skills-refresh", "skills-conflict"}:
@@ -201,6 +229,7 @@ class RecoveryCase:
             self.record = {"schema": SCHEMA, "evidence": evidence, "started_ms": self.started_ms,
                            "ready_ms": self.started_ms, "attempts": 0, "state": "ready",
                            "reason": "The previous verification was interrupted.", "kind": "interrupted"}
+        self.record.update(checkout_identity=checkout_identity, path_evidence=path_evidence)
         if self.record["state"] == "diagnose":
             self.require_diagnosis(persist=False)
         if self.record["attempts"] >= MAX_ATTEMPTS:
@@ -278,8 +307,9 @@ class RecoveryCase:
                   "native-transport": "Codex Desktop project connection",
                   "github-rate-limit": "Dev public GitHub reader"}
         owner = owners.get(self.record["kind"], "Dev owner session")
+        subject = "Codex" if self.native else "Checkout"
         raise DiagnosisRequired(
-            f"Codex diagnosis required after {self.record['attempts']} attempt(s). "
+            f"{subject} diagnosis required after {self.record['attempts']} attempt(s). "
             f"{self.record['reason']} Check current evidence through the {owner}."
         )
 

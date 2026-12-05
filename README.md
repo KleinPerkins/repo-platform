@@ -1,15 +1,31 @@
 # repo-platform
 
 Repo-platform checks whether an explicitly selected checkout can enter the Dev
-development workflow. It checks the live Codex project, the Git directories,
+development workflow. It checks the checkout and Git directories,
 the immutable GitHub repository ID, the Skills discovery receipt and Dev's
 current policy. Dev's Personal setup supplies the launcher and the authorized
-checkout inventory.
+checkout inventory. Codex project verification is available as an additional
+check for callers that select a registered project.
 
 ## Preview a checkout
 
-With the Dev launcher and owner session configured, supply the absolute path and
-the registered Codex project ID.
+From Factory or Terminal, use the standalone command installed by Dev and the
+absolute path already admitted by the Dev owner.
+
+```sh
+repo-platform preview "$checkout"
+repo-platform adopt "$checkout"
+repo-platform create sample.product --dry-run
+```
+
+The standalone command uses Dev's current physical checkout evidence. Its
+result includes the checkout identity, observation time and private recovery
+key. Pending retries and GitHub reset times follow that identity when switching
+clients. If the only owner record predates path selection, renew it through
+Dev. Creation delegates to Dev's product scaffold and defaults to private.
+
+The existing Codex launcher also verifies the live project and retains its
+native output fields.
 
 ```sh
 bash ~/dev/bootstrap.sh --profile personal-codex repo-platform preview \
@@ -40,4 +56,4 @@ If GitHub throttles a public repository read and reports a reset time,
 for the same selection report the wait without contacting GitHub or opening
 the checkout. At the reported time, run the command again to recheck the
 evidence. If GitHub supplies no usable future reset, adoption records a case
-for Codex to diagnose through Dev's public GitHub reader.
+for the operator to diagnose through Dev's public GitHub reader.
