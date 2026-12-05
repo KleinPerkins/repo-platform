@@ -14,6 +14,7 @@ from personal_checkout_inventory import Refused
 
 
 RESULT_SCHEMA = "repo-platform/adoption-result/v1"
+PATH_RESULT_SCHEMA = "repo-platform/adoption-result/v2"
 MAX_RESULT_BYTES = 65536
 SELECTION_DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -41,11 +42,15 @@ class AdoptionResults:
         except Refusal as error:
             raise Refused("the private adoption result could not be read safely") from error
 
-    def publish(self, result, expected, *, expires):
+    def publish(self, result, expected, *, expires, selection=None):
         """Replace the selected result only while its caller holds the Dev guard."""
-        selection = result.native_selection_digest
+        native = getattr(result, "native_selection_digest", None)
+        selection = native if selection is None else selection
         destination = os.path.join(os.fspath(self.path), self._name(selection))
-        data = encode({"schema": RESULT_SCHEMA, "result": asdict(result)})
+        record = {"schema": RESULT_SCHEMA, "result": asdict(result)}
+        if native != selection:
+            record.update(schema=PATH_RESULT_SCHEMA, recovery_key=selection)
+        data = encode(record)
         if len(data) > MAX_RESULT_BYTES:
             raise Refused("the private adoption result exceeds its publication limit")
         try:
@@ -109,8 +114,16 @@ def _reference(fd, name, selection):
         return None
     raw = read_at(fd, name, MAX_RESULT_BYTES, True)
     record = json_load(raw, MAX_RESULT_BYTES)
-    if (not isinstance(record, dict) or record.get("schema") != RESULT_SCHEMA
-            or not isinstance(record.get("result"), dict)
-            or record["result"].get("native_selection_digest") != selection):
+    if not isinstance(record, dict) or not isinstance(record.get("result"), dict):
+        raise Refused("the stored adoption result is malformed")
+    if record.get("schema") == RESULT_SCHEMA:
+        key = record["result"].get("native_selection_digest")
+    elif record.get("schema") == PATH_RESULT_SCHEMA:
+        key = record.get("recovery_key")
+        if record["result"].get("recovery_key", key) != key:
+            raise Refused("the stored recovery key disagrees with its adoption result")
+    else:
+        raise Refused("unsupported private adoption result schema")
+    if key != selection:
         raise Refused("the stored adoption result does not belong to this selection")
     return sha256(raw).hexdigest()

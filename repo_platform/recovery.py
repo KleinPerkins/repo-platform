@@ -123,9 +123,8 @@ def read_only_preview(verify):
 
 
 class RecoveryCase:
-    def __init__(self, directory, selection, projection, skills_revision, operation, refreshed_snapshot):
+    def __init__(self, directory, projection, skills_revision, operation, refreshed_snapshot):
         self.directory = os.fspath(directory)
-        self.name = recovery_name(selection)
         self.projection = projection
         self.skills_revision = skills_revision
         self.operation = operation
@@ -176,10 +175,13 @@ class RecoveryCase:
             except (Refusal, OSError) as error:
                 raise Refused("the private adoption recovery record could not be maintained safely") from error
 
-    def begin_attempt(self, version):
+    def begin_attempt(self, version, selection):
         """Reserve an attempt after Dev admits the selected path, before external reads."""
+        name = recovery_name(selection)
+        if self.slot is not None and self.slot.name != name:
+            raise DiagnosisRequired("Dev's recovery selection changed during the attempt")
         if self.slot is None:
-            path = os.path.join(self.directory, self.name)
+            path = os.path.join(self.directory, name)
             self.slot = self.resources.enter_context(AdmittedPublisher(path, CASE_LIMIT))
             self.record = load_record(self.slot.fd, self.slot.name)
         require_github_reset(self.record)
