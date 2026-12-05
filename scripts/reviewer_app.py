@@ -427,6 +427,7 @@ def snapshot(api, number, policy, policy_hash, now, *, require_successor_only=Fa
     pr = api.request(prefix + '/pulls/' + str(number))
     require(pr['state'] == 'open' and not pr['draft'] and not pr.get('merged'), 'PR is not open ready')
     require_unarmed(pr)
+    # Both review modes require the repository's authorized GitHub author.
     require(pr['user']['id'] == OWNER_ID and pr['user']['type'] == 'User', 'author policy')
     require(pr['head']['repo']['id'] == REPOSITORY_ID and pr['base']['repo']['id'] == REPOSITORY_ID
             and pr['base']['ref'] == 'main', 'fork/base repository mismatch')
@@ -708,6 +709,7 @@ def main():
     trusted = os.environ.get('TRUSTED_WORKFLOW_SHA', '')
     require(re.fullmatch('[0-9a-f]{40}', trusted) is not None, 'missing trusted workflow revision')
     require(subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip() == trusted, 'untrusted checkout')
+    # Only the checkout from protected main selects admission policy for a PR.
     policy_bytes = (ROOT / '.github/review-enrollments.json').read_bytes()
     policy = json.loads(policy_bytes)
     require(policy.get('repository_names') == list(NAME_PHASES), 'closed policy name phases differ')

@@ -237,7 +237,7 @@ class AppReviewTests(unittest.TestCase):
             prefix + '/git/ref/pull/2/merge': {'object': {'sha': merge}},
             prefix + '/git/commits/' + merge: {'parents': [{'sha': base}, {'sha': head}]},
         }
-        for mode in ('staged', 'v2'):
+        for mode in (None, 'staged', 'v2'):
             with self.subTest(mode=mode):
                 api = Mock()
                 api.request.side_effect = rows.__getitem__
@@ -248,10 +248,11 @@ class AppReviewTests(unittest.TestCase):
                      patch.object(app, 'validate_ci', return_value=(7, 1)), \
                      patch.object(app, 'choose_origin', return_value={'legacy': 'origin'}) as legacy_origin, \
                      patch.object(app, 'choose_receipt', return_value={'legacy': 'receipt'}) as legacy_receipt:
-                    proof = app.snapshot(api, current['pr'], {'portable_review': mode},
-                                         current['policy_sha256'], datetime.now(timezone.utc))
+                    policy = {} if mode is None else {'portable_review': mode}
+                    proof = app.snapshot(api, current['pr'], policy, current['policy_sha256'],
+                                         datetime.now(timezone.utc))
                 self.assertEqual(proof['ci'], (7, 1))
-                if mode == 'staged':
+                if mode != 'v2':
                     legacy_origin.assert_called_once()
                     legacy_receipt.assert_called_once()
                     self.assertEqual(proof['receipt'], {'legacy': 'receipt'})
@@ -262,6 +263,29 @@ class AppReviewTests(unittest.TestCase):
                     self.assertEqual(proof['receipt'], passed)
                     self.assertEqual(proof['origin'], {'github_user_id': app.OWNER_ID,
                                                       'pr_node_id': pull['node_id']})
+
+        api = Mock()
+        api.request.return_value = dict(pull, user={'id': app.OWNER_ID + 1, 'type': 'User'})
+        with patch.object(app, 'repository_snapshot', return_value=controls):
+            with self.assertRaisesRegex(app.Rejected, 'author policy'):
+                app.snapshot(api, current['pr'], {'portable_review': 'v2'},
+                             current['policy_sha256'], datetime.now(timezone.utc))
+        api.pages.assert_not_called()
+
+    def test_app_normalizes_the_exact_approval_for_reconciliation(self):
+        app = followups.app
+        current = target()
+        head = current['head_sha']
+        body = contract.APPROVAL + 'b' * 64
+        api = Mock()
+        api.pages.return_value = [{
+            'id': 7, 'commit_id': head, 'state': 'APPROVED', 'body': body,
+            'user': {'id': app.BOT_ID, 'login': app.APP_SLUG + '[bot]', 'type': 'Bot'},
+            'submitted_at': contract.utc(), 'node_id': 'PRR_7',
+        }]
+        self.assertEqual(app.existing_approval(api, current['pr'], head, body),
+                         {'id': 7, 'commit_id': head, 'state': 'APPROVED'})
+        self.assertIsNone(app.existing_approval(api, current['pr'], head, body + 'x'))
 
 
 class P3IssuesTests(unittest.TestCase):

@@ -2,8 +2,10 @@
 
 The policy on protected `main` selects the review procedure for
 `KleinPerkins/repo-platform` (repository ID `1472074383`). The cutover PR uses
-the review rules on its protected base. Reviews for historical merges are read
-under the policy that governed those merges. Follow
+the existing enrolled review and required CI on its protected base. The new
+mode takes effect when the App merges the cutover into `main`. Both modes
+require the authorized GitHub PR creator. Reviews for historical merges are
+read under the policy that governed those merges. Follow
 [Dev's cutover procedure](https://github.com/KleinPerkins/dev/blob/main/docs/github-delivery.md#portable-review-cutover).
 
 With v2 active, Factory uses the authorized Personal GitHub identity to push a

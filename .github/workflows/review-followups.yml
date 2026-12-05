@@ -16,6 +16,8 @@ permissions:
   issues: write
 concurrency:
   group: dev-review-followups
+  # Keep pending reconciliations queued so that each merge can file its issues.
+  # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency
   queue: max
 jobs:
   reconcile:
