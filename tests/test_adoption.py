@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 import time
 import unittest
 from unittest.mock import DEFAULT, Mock, patch
@@ -44,7 +44,7 @@ def git(root, *args):
 
 class AdoptionTests(unittest.TestCase):
     def setUp(self):
-        scratch = TemporaryDirectory(prefix="repo-platform-adoption-", dir=Path("/tmp").resolve())
+        scratch = TemporaryDirectory(prefix="repo-platform-adoption-", dir=Path(gettempdir()).resolve())
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         primary = self.root / "sample.product"

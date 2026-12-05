@@ -2,6 +2,8 @@
 
 This repository is born under doc-warden v2 governance.
 
+Follow the [protected PR delivery runbook](docs/runbooks/portable-review.md). The active review policy is selected by the protected base.
+
 <!-- doc-warden:begin -->
 ## Documentation governance
 

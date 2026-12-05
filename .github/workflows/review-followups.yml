@@ -1,0 +1,38 @@
+name: Review follow-ups
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '22 9 * * *'
+  workflow_dispatch:
+    inputs:
+      pr:
+        type: number
+        required: true
+        description: Merged PR number to reconcile
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+concurrency:
+  group: dev-review-followups
+  # GitHub Actions supports queue: max for workflows with up to 100 pending runs.
+  # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency
+  queue: max
+jobs:
+  reconcile:
+    if: vars.REVIEWER_APP_ENABLED == 'true' && github.repository_id == '1472074383' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - env:
+          P3_GITHUB_TOKEN: ${{ github.token }}
+          FOLLOWUP_PR: ${{ inputs.pr }}
+        run: |
+          args=()
+          if [[ -n "$FOLLOWUP_PR" ]]; then args+=(--pr "$FOLLOWUP_PR"); fi
+          python3 -B scripts/review_followups.py "${args[@]}"

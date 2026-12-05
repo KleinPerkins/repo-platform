@@ -45,7 +45,7 @@
   },
   "jobs": {
     "admit": {
-      "if": "github.repository_id == '1472074383' && github.repository == 'KleinPerkins/repo-platform' &&\n github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch') ||\n (github.event_name == 'issue_comment' && github.event.issue.pull_request &&\n  github.event.sender.id == 49759187 && startsWith(github.event.comment.body, '<!-- g1-review-receipt:v1 -->')) ||\n (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&\n  github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.id == 1472074383))",
+      "if": "github.repository_id == '1472074383' && github.repository == 'KleinPerkins/repo-platform' &&\n github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch') ||\n (github.event_name == 'issue_comment' && github.event.issue.pull_request &&\n  github.event.sender.id == 49759187 && (startsWith(github.event.comment.body, '<!-- g1-review-receipt:v1 -->') || startsWith(github.event.comment.body, '<!-- dev-review:v2 -->'))) ||\n (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&\n  github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.id == 1472074383))",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
       "steps": [
@@ -54,7 +54,7 @@
           "with": {
             "ref": "${{ github.workflow_sha }}",
             "persist-credentials": false,
-            "sparse-checkout": "scripts/reviewer_app.py\n.github/review-enrollments.json\n",
+            "sparse-checkout": "scripts/reviewer_app.py\nscripts/review_contract.py\n.github/review-enrollments.json\n",
             "sparse-checkout-cone-mode": false
           }
         },
@@ -62,7 +62,7 @@
           "name": "Check ordinary reviewer enrollment before minting credentials",
           "id": "admission",
           "if": "github.event_name != 'workflow_dispatch'",
-          "run": "python3 -I -B - <<'PYTHON'\nimport json\nimport os\nfrom pathlib import Path\n\npolicy = json.loads(Path(\".github/review-enrollments.json\").read_bytes())\nif (policy.get(\"schema\") != \"g1-review-enrollments/v1\"\n        or type(policy.get(\"repository_id\")) is not int\n        or policy[\"repository_id\"] != 1472074383\n        or policy.get(\"repository_names\") != [\"KleinPerkins/repo-platform\"]):\n    raise SystemExit(\"Reviewer enrollment has the wrong repository identity\")\nif type(policy.get(\"enabled\")) is not bool or not isinstance(policy.get(\"producers\"), list):\n    raise SystemExit(\"Reviewer enrollment has an invalid shape\")\nenabled = policy[\"enabled\"] and any(\n    isinstance(producer, dict) and producer.get(\"enabled\") is True\n    for producer in policy[\"producers\"]\n)\nwith open(os.environ[\"GITHUB_OUTPUT\"], \"a\", encoding=\"utf-8\") as output:\n    output.write(f\"enabled={str(enabled).lower()}\\n\")\nPYTHON\n"
+          "run": "python3 -I -B - <<'PYTHON'\nimport json\nimport os\nfrom pathlib import Path\n\npolicy = json.loads(Path(\".github/review-enrollments.json\").read_bytes())\nif (policy.get(\"schema\") != \"g1-review-enrollments/v1\"\n        or type(policy.get(\"repository_id\")) is not int\n        or policy[\"repository_id\"] != 1472074383\n        or policy.get(\"repository_names\") != [\"KleinPerkins/repo-platform\"]):\n    raise SystemExit(\"Reviewer enrollment has the wrong repository identity\")\nif type(policy.get(\"enabled\")) is not bool or not isinstance(policy.get(\"producers\"), list):\n    raise SystemExit(\"Reviewer enrollment has an invalid shape\")\nmode = policy.get(\"portable_review\")\nif mode not in (None, \"staged\", \"v2\"):\n    raise SystemExit(\"Reviewer enrollment has an invalid review mode\")\nif mode == \"v2\":\n    # Protected repository identity and enablement govern portable review.\n    # The App still verifies the GitHub author and exact independent review.\n    enabled = policy[\"enabled\"]\nelse:\n    # Only the originating-account policy requires an enrolled AI client.\n    enabled = policy[\"enabled\"] and any(\n        isinstance(producer, dict) and producer.get(\"enabled\") is True\n        for producer in policy[\"producers\"]\n    )\nwith open(os.environ[\"GITHUB_OUTPUT\"], \"a\", encoding=\"utf-8\") as output:\n    output.write(f\"enabled={str(enabled).lower()}\\n\")\nPYTHON\n"
         },
         {
           "name": "Resolve bounded PR number from event data",
