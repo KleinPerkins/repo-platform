@@ -16,7 +16,7 @@ permissions:
   issues: write
 concurrency:
   group: dev-review-followups
-  # Keep pending reconciliations queued so that each merge can file its issues.
+  # GitHub Actions supports queue: max for workflows with up to 100 pending runs.
   # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency
   queue: max
 jobs:

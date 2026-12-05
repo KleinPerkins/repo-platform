@@ -167,9 +167,14 @@ class ReviewRunnerTests(unittest.TestCase):
             self.assertIn('+Untrusted candidate edit.', frozen['untrusted_candidate_diff'])
 
     def test_command_dispatch_observes_process_and_returns_direct_report(self):
-        route = {'kind': 'agent', 'argv': [sys.executable, '-c',
-                 'import json,sys; assert "packet" in json.load(sys.stdin); print('
-                 + repr(json.dumps(report('P3'))) + ')'], 'timeout': 5}
+        source = """import json
+import sys
+
+assert 'packet' in json.load(sys.stdin)
+print(sys.argv[1])
+"""
+        route = {'kind': 'agent', 'argv': [sys.executable, '-c', source, json.dumps(report('P3'))],
+                 'timeout': 5}
         stages = []
         result, _ = runner.invoke(route, {}, contract.RUBRIC, stages.append)
         self.assertEqual(result, report('P3'))
