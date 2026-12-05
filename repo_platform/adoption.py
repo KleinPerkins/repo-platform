@@ -216,7 +216,10 @@ def preview(inventory, checkout, project_id, owner_operation, *, physical,
     config = config_proof(owner)
     key, owner_times = _selection(record.get("schema"), owner, binding, selected)
     if begin_attempt is not None:
-        deadline = min(deadline, begin_attempt(version, key))
+        deadline = min(deadline, begin_attempt(
+            version, key, checkout_identity=checkout_selection_digest(binding),
+            path_evidence=record["schema"] == "dev-checkout-owner-evidence/v2",
+        ))
         # Recovery may have slept. A lifecycle reservation during that wait
         # revokes this read before either external observer is contacted.
         current = inventory.current_owner_evidence(

@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 import time
 import unittest
 from unittest.mock import DEFAULT, Mock, patch
@@ -44,7 +44,7 @@ def git(root, *args):
 
 class AdoptionTests(unittest.TestCase):
     def setUp(self):
-        scratch = TemporaryDirectory(prefix="repo-platform-adoption-", dir=Path("/tmp").resolve())
+        scratch = TemporaryDirectory(prefix="repo-platform-adoption-", dir=Path(gettempdir()).resolve())
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         primary = self.root / "sample.product"
@@ -491,6 +491,34 @@ class AdoptionTests(unittest.TestCase):
                 self.assertIn("waiting for GitHub", errors.getvalue())
         provider.assert_called_once()
         native.assert_not_called()
+
+    def test_interrupted_native_attempt_budget_survives_path_renewal(self):
+        hosted = Mock(side_effect=KeyboardInterrupt)
+        owner = replace(self.command_owner(), read_hosting=hosted)
+        args = ["adopt", self.primary.checkout]
+        with self.assertRaises(KeyboardInterrupt):
+            command.run([*args, "--project-id", "fixture-project"], owner=owner)
+        case, = owner.results.path.glob("recovery-*.json")
+        previous = json.loads(case.read_bytes())
+        # Replay the layout written by the released native-only reader.
+        previous.pop("checkout_identity")
+        previous.pop("path_evidence")
+        previous["evidence"]["owner_operation"] = "earlier-native-issuance"
+        case.write_bytes(encode(previous))
+        with self.path_evidence(), self.assertRaises(KeyboardInterrupt):
+            command.run(args, owner=owner)
+        resumed = json.loads(case.read_bytes())
+        self.assertEqual((resumed["attempts"], resumed["started_ms"]), (2, previous["started_ms"]))
+        self.assertEqual(resumed["checkout_identity"], adoption.checkout_selection_digest(self.primary))
+        # A renewed native issuer still shares the same operation and deadline.
+        with self.assertRaises(KeyboardInterrupt):
+            command.run([*args, "--project-id", "fixture-project"], owner=owner)
+        self.assertEqual(json.loads(case.read_bytes())["attempts"], 3)
+        with self.path_evidence():
+            error = StringIO()
+            self.assertEqual(command.run(args, owner=owner, errors=error), 1)
+            self.assertIn("Checkout diagnosis required after 3 attempt(s)", error.getvalue())
+        self.assertEqual(hosted.call_count, 3)
 
     def test_path_selection_requires_fresh_path_evidence_and_rejects_identity_conflicts(self):
         owner = self.command_owner()
@@ -1061,6 +1089,15 @@ with patch("repo_platform.adoption_results.os.replace", side_effect=lambda *a, *
             reopened = replace(owner, inventory=Inventory(self.inventory.directory),
                                results=AdoptionResults(owner.results.path))
             self.assertEqual(command.run(args, owner=reopened, output=output, errors=errors), 1)
+            # A v2 renewal changes owner evidence while retaining the same
+            # interrupted repair. Factory must keep the consumed repair.
+            case, = owner.results.path.glob("recovery-*.json")
+            earlier = json.loads(case.read_bytes())
+            earlier["evidence"]["owner_operation"] = "prior-native-issuer"
+            case.write_bytes(encode(earlier))
+            with self.path_evidence():
+                self.assertEqual(command.run(args[:2], owner=reopened, output=output, errors=errors), 1)
+            self.assertEqual(json.loads(case.read_bytes())["attempts"], earlier["attempts"])
         refresh.assert_called_once()
         self.assertEqual(output.getvalue(), "")
         self.assertIn("the owner-supported Skills refresh refused (unavailable)", errors.getvalue())

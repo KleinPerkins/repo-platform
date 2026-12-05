@@ -66,16 +66,16 @@ def run(argv, *, owner: OwnerSession, output=None, errors=None):
 
         if args.command == "preview":
             def verify_preview(deadline):
-                def begin_attempt(_version, selected):
+                def begin_attempt(_version, selected, *, checkout_identity, path_evidence):
                     if isinstance(owner.results, AdoptionResults):
-                        check_github_cooldown(owner.results.path, selected)
+                        check_github_cooldown(owner.results.path, selected, checkout_identity=checkout_identity)
                     return deadline
 
                 return verify(deadline, begin_attempt)
 
-            result = read_only_preview(verify_preview)
+            result = read_only_preview(verify_preview, native=args.project_id is not None)
         else:
-            result = _adopt(owner, verify)
+            result = _adopt(owner, verify, native=args.project_id is not None)
     except DiscoveryRepairRequired as error:
         print(f"Checkout preview could not qualify discovery. {error}. "
               "Run adopt to request a refresh through the Skills owner.",
@@ -93,7 +93,7 @@ def run(argv, *, owner: OwnerSession, output=None, errors=None):
     return 0
 
 
-def _adopt(owner, verify):
+def _adopt(owner, verify, *, native):
     if not isinstance(owner.results, AdoptionResults):
         raise Refused("the Dev owner session has no private adoption result store")
     if owner.skills_repair is not None and not isinstance(owner.skills_repair, SkillsRepair):
@@ -108,5 +108,5 @@ def _adopt(owner, verify):
                          operation=owner.operation, physical=owner.physical)
 
     recovery = RecoveryCase(owner.results.path, owner.discovery.projection,
-                            owner.discovery.skills_revision, owner.operation, refreshed_snapshot)
+                            owner.discovery.skills_revision, owner.operation, refreshed_snapshot, native=native)
     return recovery.run(partial(verify, results=owner.results), repair_skills=repair)
