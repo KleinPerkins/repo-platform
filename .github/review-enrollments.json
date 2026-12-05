@@ -2,6 +2,7 @@
   "schema": "g1-review-enrollments/v1",
   "repository_id": 1472074383,
   "enabled": true,
+  "portable_review": "v2",
   "producers": [
     {
       "id": "enrollment-e876e8eb",
