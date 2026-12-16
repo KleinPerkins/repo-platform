@@ -20,7 +20,8 @@
       "id": "adoption",
       "tests": [
         "tests/test_adoption.py",
-        "tests/test_foundation_identity.py"
+        "tests/test_foundation_identity.py",
+        "tests/test_review_evidence_pins.py"
       ],
       "timeout_seconds": 120
     },

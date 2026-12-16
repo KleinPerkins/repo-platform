@@ -31,3 +31,38 @@ The adoption is proven when a real Factory-authored draft reaches an App-owned
 squash through this path with the Codex client unavailable. Capture the PR,
 the independent review receipt, the matching CI result and the App merge
 evidence.
+
+## Prepare inert review source
+
+From trusted repo-platform source, run
+`python3 -I -B scripts/prepare-native-review-source.py --help`. It prepares a
+Git tree for the repository owner to review through normal protected delivery.
+It does not change the checkout, its index or refs, or install another runtime.
+The Dev profile remains the owner of launcher releases.
+
+1. Supply local `--dev-source` Git objects independently obtained from
+   `KleinPerkins/dev` (repository ID `1459458379`). The command does not fetch
+   objects or establish their hosted release status. Obtain `COMMIT:MANIFEST_SHA256`
+   pins from approved protected delivery evidence. The command authenticates
+   the inactive Dev v1 manifest and every member's mode, length and digest.
+   Trusted repo-platform code owns the exact destination inventory; neither a
+   manifest nor a command-line argument can add or remap a path.
+2. To prepare first installation or inheritance into a new repository,
+   supply `--destination`, its exact `--base` commit, `--before absent`, and
+   the approved `--after` pin. A new repository does not pick a pin by default.
+   An existing file on a managed path, including repository-written
+   `.github/native-review.md`, is a conflict rather than an invitation to take
+   ownership.
+3. To update, supply the installed release pin as `--before` and the approved
+   compatible release pin as `--after`. To verify an unchanged installation,
+   supply the same pin for both. A changed preimage stops either operation.
+4. To recover, explicitly select the current release pin as `--before` and the
+   previously approved compatible release pin as `--after`. Use `--after absent`
+   when the prior approved state had no managed source. On a conflict,
+   preserve the repository's current source and reconcile it before trying
+   again. The operation does not choose a downgrade or rewrite history.
+
+Inspect the returned tree against the destination commit before proposing it
+through ordinary source review. No release is selected here. Preparing a
+tree does not change enrollment, workflow routing, preferences or hosted
+activation, and is not evidence that a release is eligible for any of them.
