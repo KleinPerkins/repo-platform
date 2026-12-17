@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from unittest import TestCase
+from unittest.mock import patch
 
 from repo_platform.review_evidence_pins import Member, ReleasePin, prepare_tree, verify_release
 from repo_platform.dev_native_review import MANIFEST as DEV_MANIFEST
@@ -123,6 +124,62 @@ class GitDistributionTests(TestCase):
         self.assertEqual(self.plan(new, self.new, self.old), old_tree)
         self.assertEqual(self.plan(old, self.old, None), self.git(
             self.target, "rev-parse", f"{self.base}^{{tree}}").strip().decode())
+
+    def test_preparation_writes_use_isolated_git_configuration_and_index(self):
+        hook_dir = self.root / "empty-hooks"
+        hook_dir.mkdir()
+        self.git(self.target, "config", "core.hooksPath", str(hook_dir))
+        metadata = self.target.resolve() / ".git"
+        live = {name: (metadata / name).read_bytes() for name in ("HEAD", "config", "index")}
+        refs = self.git(self.target, "for-each-ref")
+        commands = []
+        run = subprocess.run
+
+        def observe(argv, **kwargs):
+            if "-C" in argv:
+                directory = Path(argv[argv.index("-C") + 1])
+                command = argv[argv.index("-C") + 2]
+                if kwargs["env"].get("GIT_INDEX_FILE"):
+                    commands.append(command)
+                    self.assertNotEqual(directory, self.target.resolve())
+                    self.assertEqual(directory, Path(kwargs["env"]["GIT_INDEX_FILE"]).parent)
+                    self.assertIn(f"core.hooksPath={os.devnull}", argv)
+                    self.assertIn("core.fsmonitor=false", argv)
+                    self.assertEqual(kwargs["env"]["GIT_OBJECT_DIRECTORY"], str(metadata / "objects"))
+                    self.assertEqual(kwargs["env"]["GIT_CONFIG_GLOBAL"], os.devnull)
+                    self.assertEqual(kwargs["env"]["GIT_CONFIG_NOSYSTEM"], "1")
+            return run(argv, **kwargs)
+
+        with patch("repo_platform.review_evidence_pins.subprocess.run", side_effect=observe):
+            old_tree = self.plan(self.base, None, self.old)
+            old = self.commit_tree(self.target, old_tree)
+            updated = self.plan(old, self.old, self.new)
+            new = self.commit_tree(self.target, updated)
+            self.assertEqual(self.plan(new, self.new, self.old), old_tree)
+        self.assertEqual(commands, ["read-tree", "hash-object", "update-index", "write-tree",
+                                    "read-tree", "hash-object", "hash-object", "update-index", "write-tree",
+                                    "read-tree", "hash-object", "update-index", "write-tree"])
+        self.assertEqual({name: (metadata / name).read_bytes() for name in live}, live)
+        self.assertEqual(self.git(self.target, "for-each-ref"), refs)
+        self.assertFalse((self.target / SCOPE).exists())
+        self.assertFalse((self.target / NORMALIZER).exists())
+
+    def test_destination_requires_a_full_commit_in_its_object_format(self):
+        self.target = self.root / "sha256-target"
+        self.target.mkdir()
+        self.git(self.target, "init", "-q", "--object-format=sha256")
+        self.write(self.target, ENROLLMENT, b"SHA-256 destination\n")
+        base = self.commit(self.target)
+        self.assertEqual(len(base), 64)
+        for invalid in (base[:40], base[:63], "0" * 64):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "destination"):
+                self.plan(invalid, None, self.new)
+        tree = self.plan(base, None, self.new)
+        self.assertEqual(len(tree), 64)
+        self.assertEqual(self.blob(tree, SCOPE), b"scope two\n")
+        installed = self.commit_tree(self.target, tree)
+        self.assertEqual(self.plan(installed, self.new, None),
+                         self.git(self.target, "rev-parse", f"{base}^{{tree}}").strip().decode())
 
     def test_existing_owned_path_is_not_acquired_without_exact_preimage(self):
         self.write(self.target, SCOPE, b"owner-specific source\n")

@@ -11,6 +11,7 @@ from typing import Mapping
 
 
 MODES = {"100644", "100755"}
+OBJECT_ID_LENGTH = {b"sha1": 40, b"sha256": 64}
 
 
 def _matches(pattern, value):
@@ -78,7 +79,7 @@ def prepare_tree(repository, base, *, managed, before, after, read, decode):
     the current and prior pins in that order (prior may be absent).
     This never chooses a predecessor or decides whether it is compatible.
     """
-    if not _matches(r"[0-9a-f]{40}", base):
+    if not _matches(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", base):
         raise ValueError("an exact destination commit is required")
     permitted = {_path(path) for path in managed}
     original = {} if before is None else verify_release(before, read=read, decode=decode)
@@ -94,17 +95,29 @@ def prepare_tree(repository, base, *, managed, before, after, read, decode):
     env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull)
 
-    def git(*argv, data=None):
-        result = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(repository), *argv], input=data,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, check=False)
+    def git(*argv, data=None, directory=repository, environment=env):
+        result = subprocess.run(
+            ["git", "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false",
+             "-C", str(directory), *argv], input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=environment, check=False,
+        )
         if result.returncode:
             raise ValueError(f"could not prepare review source tree ({argv[0]})")
         return result.stdout
 
     if git("rev-parse", "--show-toplevel").rstrip(b"\n") != os.fsencode(repository):
         raise ValueError("destination must be the exact worktree root")
-    if git("cat-file", "-t", base) != b"commit\n":
+    object_format = git("rev-parse", "--show-object-format=storage").strip()
+    if len(base) != OBJECT_ID_LENGTH.get(object_format):
+        raise ValueError("an exact destination commit is required for its Git object format")
+    try:
+        base_type = git("cat-file", "-t", base)
+    except ValueError as exc:
+        raise ValueError("destination base commit does not exist") from exc
+    if base_type != b"commit\n":
         raise ValueError("destination base is not a commit")
+    if git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip() != base.encode("ascii"):
+        raise ValueError("destination base does not identify the exact commit")
     tree = git("rev-parse", f"{base}^{{tree}}").strip().decode("ascii")
     entries = {}
     for row in git("ls-tree", "-rtz", "--full-tree", tree).split(b"\0"):
@@ -143,18 +156,27 @@ def prepare_tree(repository, base, *, managed, before, after, read, decode):
     if original == proposed:
         return tree
 
+    objects = os.fsdecode(git("rev-parse", "--path-format=absolute", "--git-path", "objects").removesuffix(b"\n"))
     with TemporaryDirectory(prefix="repo-platform-review-") as temp:
-        env["GIT_INDEX_FILE"] = str(Path(temp) / "index")
-        git("read-tree", tree)
+        scratch = Path(temp).resolve()
+        git("init", "--quiet", "--bare", "--template=", f"--object-format={object_format.decode('ascii')}",
+            directory=scratch)
+        # Share only the destination object store, not its configuration, hooks, index or refs.
+        scratch_env = dict(env, GIT_OBJECT_DIRECTORY=objects, GIT_INDEX_FILE=str(scratch / "index"))
+
+        def prepare(*argv, data=None):
+            return git(*argv, data=data, directory=scratch, environment=scratch_env)
+
+        prepare("read-tree", tree)
         updates = []
         for path in sorted(paths):
             if original.get(path) == proposed.get(path):
                 continue
             if path in proposed:
                 mode, payload = proposed[path]
-                oid = git("hash-object", "-w", "--stdin", data=payload).strip()
+                oid = prepare("hash-object", "-w", "--stdin", data=payload).strip()
             else:
                 mode, oid = "0", b"0" * len(tree)
             updates.append(mode.encode("ascii") + b" " + oid + b"\t" + path.encode("ascii") + b"\0")
-        git("update-index", "-z", "--index-info", data=b"".join(updates))
-        return git("write-tree").strip().decode("ascii")
+        prepare("update-index", "-z", "--index-info", data=b"".join(updates))
+        return prepare("write-tree").strip().decode("ascii")

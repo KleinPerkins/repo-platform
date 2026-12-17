@@ -48,7 +48,8 @@ The Dev profile remains the owner of launcher releases.
    Trusted repo-platform code owns the exact destination inventory; neither a
    manifest nor a command-line argument can add or remap a path.
 2. To prepare first installation or inheritance into a new repository,
-   supply `--destination`, its exact `--base` commit, `--before absent`, and
+   supply `--destination`, its full `--base` commit ID (40 hex characters for
+   SHA-1 or 64 for SHA-256), `--before absent`, and
    the approved `--after` pin. A new repository does not pick a pin by default.
    An existing file on a managed path, including repository-written
    `.github/native-review.md`, is a conflict rather than an invitation to take
@@ -64,5 +65,6 @@ The Dev profile remains the owner of launcher releases.
 
 Inspect the returned tree against the destination commit before proposing it
 through ordinary source review. No release is selected here. Preparing a
-tree does not change enrollment, workflow routing, preferences or hosted
+tree writes Git objects using an isolated scratch index and configuration.
+It does not change enrollment, workflow routing, preferences or hosted
 activation, and is not evidence that a release is eligible for any of them.
