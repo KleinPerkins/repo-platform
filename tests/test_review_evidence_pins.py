@@ -10,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from repo_platform.review_evidence_pins import Member, ReleasePin, prepare_tree, verify_release
-from repo_platform.dev_native_review import MANIFEST as DEV_MANIFEST
+from repo_platform.dev_native_review import DEV_REPOSITORY_ID, DevSource, MANIFEST as DEV_MANIFEST
 
 
 SCOPE = "scripts/scope.py"
@@ -285,6 +285,39 @@ class GitDistributionTests(TestCase):
         self.assertEqual(absent.returncode, 0, absent.stderr)
         self.assertEqual(absent.stdout.strip(), self.git(
             self.target, "rev-parse", f"{base}^{{tree}}").decode().strip())
+
+    def test_real_cli_requires_sha1_dev_source_for_the_release_pin(self):
+        payloads = {path: path.encode() + b"\n" for path in DEV_FILES}
+        sha1_pin = self.dev_package(payloads)
+        installed = self.cli(self.base, "absent", sha1_pin)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual(self.blob(installed.stdout.strip(), DEV_FILES[0]), payloads[DEV_FILES[0]])
+
+        self.source = self.root / "sha256-source"
+        self.source.mkdir()
+        self.git(self.source, "init", "-q", "--object-format=sha256")
+        revision, checksum = self.dev_package(payloads).split(":")
+        self.assertEqual(len(revision), 64)
+        for candidate in (revision[:40], revision):
+            with self.subTest(length=len(candidate)):
+                result = self.cli(self.base, "absent", f"{candidate}:{checksum}")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("SHA-1", result.stderr)
+
+    def test_dev_source_reader_requires_a_literal_full_commit_id(self):
+        payloads = {path: path.encode() for path in DEV_FILES}
+        revision, _ = self.dev_package(payloads).split(":")
+        reader = DevSource(self.source)
+        self.assertEqual(reader.read(DEV_REPOSITORY_ID, revision, DEV_FILES[0]),
+                         ("100644", payloads[DEV_FILES[0]]))
+        for alias in (revision[:12], f"{revision}^{{commit}}", revision.upper()):
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValueError, "exact Dev SHA-1 commit"):
+                reader.read(DEV_REPOSITORY_ID, alias, DEV_FILES[0])
+        source_tree = self.git(self.source, "rev-parse", f"{revision}^{{tree}}").decode().strip()
+        with self.assertRaisesRegex(ValueError, "pin is not a commit"):
+            reader.read(DEV_REPOSITORY_ID, source_tree, DEV_FILES[0])
+        with self.assertRaisesRegex(ValueError, "could not read exact Dev Git objects"):
+            reader.read(DEV_REPOSITORY_ID, "0" * 40, DEV_FILES[0])
 
     def test_real_cli_refuses_enabled_partial_or_foreign_manifest_members_and_preference_drift(self):
         payloads = {path: path.encode() for path in DEV_FILES}

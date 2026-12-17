@@ -43,8 +43,10 @@ The Dev profile remains the owner of launcher releases.
 1. Supply local `--dev-source` Git objects independently obtained from
    `KleinPerkins/dev` (repository ID `1459458379`). The command does not fetch
    objects or establish their hosted release status. Obtain `COMMIT:MANIFEST_SHA256`
-   pins from approved protected delivery evidence. The command authenticates
-   the inactive Dev v1 manifest and every member's mode, length and digest.
+   pins from approved protected delivery evidence. Dev v1 requires a SHA-1
+   source repository and the full 40-character commit ID, not a ref or an
+   abbreviation. The command authenticates the inactive Dev v1 manifest and
+   every member's mode, length and digest.
    Trusted repo-platform code owns the exact destination inventory; neither a
    manifest nor a command-line argument can add or remap a path.
 2. To prepare first installation or inheritance into a new repository,

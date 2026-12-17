@@ -10,6 +10,7 @@ from repo_platform.review_evidence_pins import Member, ReleasePin, prepare_tree
 
 
 DEV_REPOSITORY_ID = 1459458379
+DEV_COMMIT_ID = r"[0-9a-f]{40}"
 MANIFEST = ".github/native-review-manifest.json"
 # Only these repository-owned paths may be materialized. The source manifest
 # must match this inventory; it cannot add a destination or remap a path.
@@ -27,8 +28,8 @@ MANAGED_PATHS = (
 def pin(value):
     if value == "absent":
         return None
-    if not re.fullmatch(r"[0-9a-f]{40}:[0-9a-f]{64}", value):
-        raise ValueError("select absent or an exact Dev COMMIT:MANIFEST_SHA256 pin")
+    if not re.fullmatch(rf"{DEV_COMMIT_ID}:[0-9a-f]{{64}}", value):
+        raise ValueError("select absent or an exact Dev SHA-1 COMMIT:MANIFEST_SHA256 pin")
     revision, digest = value.split(":")
     return ReleasePin(DEV_REPOSITORY_ID, revision, MANIFEST, digest)
 
@@ -49,6 +50,8 @@ class DevSource:
         self.repository = Path(repository).resolve(strict=True)
         if self.git("rev-parse", "--show-prefix") != b"\n":
             raise ValueError("Dev source must be an exact Git repository root")
+        if self.git("rev-parse", "--show-object-format=storage") != b"sha1\n":
+            raise ValueError("the Dev v1 package requires a SHA-1 source repository")
         self.entries = {}
 
     def git(self, *argv):
@@ -64,9 +67,14 @@ class DevSource:
         return result.stdout
 
     def entry(self, revision, path):
+        if not isinstance(revision, str) or not re.fullmatch(DEV_COMMIT_ID, revision):
+            raise ValueError("an exact Dev SHA-1 commit ID is required")
         if revision not in self.entries:
             if self.git("cat-file", "-t", revision) != b"commit\n":
                 raise ValueError("the Dev package pin is not a commit")
+            resolved = self.git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}").strip()
+            if resolved != revision.encode("ascii"):
+                raise ValueError("the Dev package pin does not identify the exact commit")
             rows = self.git("ls-tree", "-lz", "--full-tree", revision, "--", MANIFEST, *MANAGED_PATHS)
             entries = {}
             for row in rows.rstrip(b"\0").split(b"\0") if rows else ():
