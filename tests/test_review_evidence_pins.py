@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from repo_platform.review_evidence_pins import Member, ReleasePin, prepare_tree, verify_release
 from repo_platform.dev_native_review import DEV_REPOSITORY_ID, DevSource, MANIFEST as DEV_MANIFEST
-from repo_platform import native_review_release as release
+from repo_platform import native_review_audit as audit, native_review_release as release
 
 
 SCOPE = "scripts/scope.py"
@@ -320,9 +320,10 @@ class GitDistributionTests(TestCase):
         wrong_dev = {"repository_id": 123, "pin": dev, "companions": rows(companions)}
         stale = {"repository_id": DEV_REPOSITORY_ID, "pin": dev,
                  "companions": rows(companions | {release.COMPANIONS[0]: b"other content"})}
-        self.write(platform, release.ARTIFACTS[-1], b"altered template\n")
+        template = release.PACKAGE + "workflow.json"
+        self.write(platform, template, b"altered template\n")
         changed = publish(dev)
-        self.write(platform, release.ARTIFACTS[-1], artifacts[release.ARTIFACTS[-1]])
+        self.write(platform, template, artifacts[template])
         for pin, expected in ((dev, "Git objects"), (wrong, "manifest differs"),
                               (changed, "member differs"), (publish(dev, dev=wrong_dev), "selection"),
                               (publish(dev, dev=stale), "companion differs"),
@@ -335,6 +336,109 @@ class GitDistributionTests(TestCase):
         refused = self.cli(self.commit(self.target), "absent", initial, *options)
         self.assertEqual(refused.returncode, 1, refused.stdout)
         self.assertIn("preimage", refused.stderr)
+
+    def test_audit_cli_checks_the_manifest_bound_copy_against_independent_objects(self):
+        platform = self.root / "distribution"
+        platform.mkdir()
+        self.git(platform, "init", "-q")
+        companions = {path: f"companion source: {path}\n".encode() for path in release.COMPANIONS}
+        for path, data in companions.items():
+            self.write(self.source, path, data)
+        payloads = {path: path.encode() for path in DEV_FILES}
+        payloads[DEV_FILES[0]] = b"````\nno final newline"
+        dev_pin = self.dev_package(payloads)
+        exact = audit.render(self.source, dev_pin)
+        self.assertFalse(exact.endswith(b"\n\n"))
+        self.assertIn(b"`````\n````\nno final newline\n`````\n", exact)
+        self.assertEqual(exact, audit.render(self.source, dev_pin))
+        revision = dev_pin.split(":")[0]
+        commit = self.git(self.source, "cat-file", "commit", revision)
+        section = exact.split(f"## Commit `{revision}` ({len(commit)} bytes)\n\n```\n".encode(), 1)[1]
+        displayed = section.split(b"\n```\n", 1)[0].split(b"\n")
+        self.assertTrue(all(line.endswith(b"|") for line in displayed))
+        self.assertEqual(b"\n".join(line[:-1] for line in displayed), commit)
+        artifacts = {path: b"distribution material\n" for path in release.ARTIFACTS}
+        artifacts[release.AUDIT] = exact
+
+        def rows(entries):
+            return [{"path": p, "bytes": len(data), "sha256": digest(data)} for p, data in entries.items()]
+
+        def publish(value=dev_pin, entries=artifacts):
+            raw = json.dumps({
+                "schema": release.SCHEMA, "activation": "inactive",
+                "dev": {"repository_id": DEV_REPOSITORY_ID, "pin": value, "companions": rows(companions)},
+                "artifacts": rows(entries),
+            }).encode()
+            self.write(platform, release.MANIFEST, raw)
+            return f"{self.commit(platform)}:{digest(raw)}"
+
+        def run(pin, source=self.source):
+            script = Path(__file__).resolve().parents[1] / "scripts/verify-native-review-audit.py"
+            return subprocess.run(
+                [sys.executable, "-I", "-B", str(script), "--distribution-source", str(platform),
+                 "--dev-source", str(source), "--release", pin], capture_output=True, text=True, env=self.env,
+            )
+
+        for path, data in artifacts.items():
+            self.write(platform, path, data)
+        accepted = publish()
+        passed = run(accepted)
+        self.assertEqual((passed.returncode, passed.stdout), (0, "Exact Dev audit copy verified\n"), passed.stderr)
+
+        audit_file = platform / release.AUDIT
+        altered = exact.replace(b"no final newline", b"no final NEWLINE", 1)
+        self.assertNotEqual(exact, altered)
+        audit_file.write_bytes(altered)
+        cases = [(publish(), "member differs"),
+                 (publish(entries=artifacts | {release.AUDIT: altered}), "audit copy differs")]
+        audit_file.unlink()
+        cases.append((publish(), "missing an exact file"))
+        audit_file.write_bytes(exact)
+        audit_file.chmod(0o755)
+        cases.append((publish(), "regular Git blobs"))
+        audit_file.chmod(0o644)
+        cases.append((publish(entries={p: data for p, data in artifacts.items() if p != release.AUDIT}), "inventory"))
+        else_pin = self.dev_package(payloads | {DEV_FILES[0]: b"other exact Dev commit"})
+        cases.append((publish(else_pin), "audit copy differs"))
+        oid, checksum = dev_pin.split(":")
+        cases.append((publish("0" * len(oid) + ":" + checksum), "Git objects"))
+        cases.append((publish(oid + ":" + "0" * len(checksum)), "manifest differs"))
+        for pin, expected in cases:
+            with self.subTest(expected=expected):
+                refused = run(pin)
+                self.assertEqual(refused.returncode, 1, refused.stdout)
+                self.assertIn(expected, refused.stderr)
+        self.assertEqual(run(accepted, platform).returncode, 1)
+        refused = self.cli(self.base, "absent", cases[0][0], "--distribution-source", str(platform))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("member differs", refused.stderr)
+
+    def test_audit_rejects_wrong_tree_or_blob_and_missing_or_wrong_mode_upstream_member(self):
+        for path in release.COMPANIONS:
+            self.write(self.source, path, b"companion source\n")
+        payloads = {path: path.encode() for path in DEV_FILES}
+        pin = self.dev_package(payloads)
+        repo_git = DevSource.git
+
+        def wrong_tree(reader, *args):
+            if args[:2] == ("ls-tree", "-z"):
+                return b""
+            return repo_git(reader, *args)
+
+        with patch.object(DevSource, "git", wrong_tree), self.assertRaisesRegex(ValueError, "tree object differs"):
+            audit.render(self.source, pin)
+        with self.assertRaisesRegex(ValueError, "blob object differs"):
+            audit.check_object("blob", "0" * 40, b"not the expected blob")
+        revision, checksum = pin.split(":")
+        path = self.source / DEV_FILES[0]
+        path.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "regular Git blobs"):
+            audit.render(self.source, f"{self.commit(self.source)}:{checksum}")
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "missing an exact file"):
+            audit.render(self.source, f"{self.commit(self.source)}:{checksum}")
+        with self.assertRaisesRegex(ValueError, "commit object differs"):
+            audit.check_object("commit", revision, b"not the expected commit")
 
     def test_distribution_workflow_is_dormant_with_protected_events_and_safe_defaults(self):
         root = Path(__file__).resolve().parents[1] / release.PACKAGE

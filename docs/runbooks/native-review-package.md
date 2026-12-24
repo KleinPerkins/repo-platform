@@ -10,10 +10,39 @@ release by name or use a tag or branch as a pin.
 
 `review-packages/native-v1/manifest.json` binds the exact inactive Dev package,
 the Dev signed-admission/CI source used for integration, and this distribution's
-templates. Dev owns the review instructions, normalized evidence, validation,
-Factory adapter, and common signed-admission code. The distribution is inert:
+templates and inert upstream audit copy. Dev owns the review instructions,
+normalized evidence, validation, Factory adapter, and common signed-admission
+code. The distribution is inert:
 its assets are not installed as Actions workflows, repository policy or
 selections, and it ships no signer, token, review writer or merge authority.
+
+## Verify the upstream audit copy
+
+For this release, check [Dev #87](https://github.com/KleinPerkins/dev/pull/87),
+its [complete H7 witness](https://github.com/KleinPerkins/dev/pull/87#issuecomment-8026921714),
+the [App approval](https://github.com/KleinPerkins/dev/pull/87#pullrequestreview-6493685283),
+the [verified signed squash](https://github.com/KleinPerkins/dev/commit/7419b2c008436a0965dc833496d445d6b33da9ab)
+and [original main CI](https://github.com/KleinPerkins/dev/actions/runs/51549547612/attempts/1).
+The reviewed H7 and protected squash must have the same exact tree, and the
+original successful main run must name that squash. Check these independently
+of the distribution using authenticated GitHub reads; a digest in this release
+does not attest to signer identity, protected-main delivery, or CI.
+
+With both independently obtained Git sources and the approved distribution
+pin, run:
+
+```sh
+python3 -I -B scripts/verify-native-review-audit.py \
+  --distribution-source "$PLATFORM_GIT" --dev-source "$DEV_GIT" \
+  --release "$PLATFORM_RELEASE_PIN"
+```
+
+The offline check reproduces `review-packages/native-v1/upstream-provenance.md`
+from the exact Dev commit, its relevant trees, manifest, seven managed files
+and three companions. It checks Git object IDs, path membership, modes, sizes
+and manifest hashes, and compares the resulting audit file byte for byte.
+The audit copy is never executed or installed and cannot supply source in
+place of `--dev-source`.
 
 ## Prepare, verify and reverse
 
@@ -29,8 +58,9 @@ python3 -I -B scripts/prepare-native-review-source.py \
 ```
 
 The selected distribution determines the Dev pin. The preparer verifies the
-distribution manifest, templates, runbook, Dev companions and the entire
-inactive Dev package before it prepares a Git tree. It installs only the seven
+distribution manifest, templates, runbook, audit file's pinned bytes, Dev
+companions and the entire inactive Dev package before it prepares a Git tree.
+It installs only the seven
 Dev source files, never the companion App code or templates. Compare the
 returned tree to the destination commit and deliver approved changes through
 the repository's existing protected review and CI. No working tree, index,

@@ -12,11 +12,13 @@ REPOSITORY_ID = 1472074383
 PACKAGE = "review-packages/native-v1/"
 SCHEMA = "repo-platform-native-review/v1"
 MANIFEST = PACKAGE + "manifest.json"
+AUDIT = PACKAGE + "upstream-provenance.md"
 ARTIFACTS = (
     "docs/runbooks/native-review-package.md",
     PACKAGE + "defaults.json",
     PACKAGE + "enrollment.json",
     PACKAGE + "workflow.json",
+    AUDIT,
 )
 COMPANIONS = ("scripts/delivery_v1/ci.py", "scripts/delivery_v1/review.py", "scripts/reviewer_app.py")
 

@@ -25,8 +25,8 @@
   "artifacts": [
     {
       "path": "docs/runbooks/native-review-package.md",
-      "bytes": 9717,
-      "sha256": "13c7fdef6ae97700d03236b98a5d13db5b811077e2bd0b03f3b2a67d3a2a723b"
+      "bytes": 11254,
+      "sha256": "3b142a6d5866de6bbb5ae8582fdccd81da250b1b393318027dfbb7026cae7e60"
     },
     {
       "path": "review-packages/native-v1/defaults.json",
@@ -42,6 +42,11 @@
       "path": "review-packages/native-v1/workflow.json",
       "bytes": 2956,
       "sha256": "63564acdb8d1220888cbf4bd015c34eb6524fde4319a0a6106346148101fc5bd"
+    },
+    {
+      "path": "review-packages/native-v1/upstream-provenance.md",
+      "bytes": 187858,
+      "sha256": "1943cc245474465b1c64964b3b5c93a1b72228a95506ac2217f754a6cd098792"
     }
   ]
 }
