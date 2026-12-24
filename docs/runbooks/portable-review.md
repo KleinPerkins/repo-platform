@@ -34,6 +34,10 @@ evidence.
 
 ## Prepare inert review source
 
+For versioned repo-platform releases, follow the
+[native review package runbook](native-review-package.md). The Dev-only command
+below remains available for explicitly preparing or recovering bare Dev source.
+
 From trusted repo-platform source, run
 `python3 -I -B scripts/prepare-native-review-source.py --help`. It prepares a
 Git tree for the repository owner to review through normal protected delivery.

@@ -1,0 +1,28 @@
+{
+  "schema": "repo-platform-native-review-defaults/v1",
+  "activation": false,
+  "selected_provider": null,
+  "fallback": [],
+  "signed_publication": {
+    "contract": "dev-normalized-publication/v1",
+    "helper": "publish_normalized_review",
+    "deadline_source": "authenticated-evidence-start-plus-selected-max-age",
+    "post_refresh_paths": ["/git/tags", "/git/refs"],
+    "uncertain_outcome": "reconcile-without-replay"
+  },
+  "factory_action": "Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274",
+  "factory_inputs": {
+    "automatic_review": "true",
+    "automatic_security_review": "false",
+    "review_auto_triggers": "opened,synchronize",
+    "review_drafts": "true",
+    "use_sticky_comment": "true",
+    "auto_fix": "false",
+    "fix_mode": "off",
+    "ci_steward": "false",
+    "include_suggestions": "false",
+    "review_diagram": "false",
+    "show_full_output": "false",
+    "upload_debug_artifacts": "false"
+  }
+}

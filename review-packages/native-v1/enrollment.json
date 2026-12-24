@@ -1,0 +1,21 @@
+{
+  "schema": "repo-platform-native-review-enrollment-template/v1",
+  "activation": false,
+  "repository_id": null,
+  "existing_signed_v2_fields": [
+    "portable_review_signers",
+    "portable_review_tag_ruleset",
+    "portable_review_tag_ruleset_revision",
+    "portable_review_tag_writer"
+  ],
+  "signer_policy_addition": {
+    "@native-v1": {
+      "provider": null,
+      "workflow_ref": null,
+      "instructions_sha256": null,
+      "rubric_sha256": null,
+      "policy_sha256": null,
+      "policy": null
+    }
+  }
+}

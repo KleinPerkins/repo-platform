@@ -1,0 +1,52 @@
+{
+  "schema": "repo-platform-native-review/v1",
+  "activation": "inactive",
+  "dev": {
+    "repository_id": 1459458379,
+    "pin": "7419b2c008436a0965dc833496d445d6b33da9ab:35c932f13e9bf2f3a3b2d21926c4962b3318f12f266613a5307f1a4a6ba1c3df",
+    "companions": [
+      {
+        "path": "scripts/delivery_v1/ci.py",
+        "bytes": 4425,
+        "sha256": "070c2f30da3fb0ab0d1f52636eec6ce6605917dcccc750f16cdc5f095fbd75a8"
+      },
+      {
+        "path": "scripts/delivery_v1/review.py",
+        "bytes": 37736,
+        "sha256": "fd399fa2dd08f2d7fabb06da1fb0d1f5a03b5b23ea8887e8b4a748cbff0688eb"
+      },
+      {
+        "path": "scripts/reviewer_app.py",
+        "bytes": 52328,
+        "sha256": "fab5b4b7862997baf237b4671d84ab497f800a5f88afb7d4e8dd48f8c674a1e3"
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "path": "docs/runbooks/native-review-package.md",
+      "bytes": 11254,
+      "sha256": "3b142a6d5866de6bbb5ae8582fdccd81da250b1b393318027dfbb7026cae7e60"
+    },
+    {
+      "path": "review-packages/native-v1/defaults.json",
+      "bytes": 949,
+      "sha256": "feb70c006887f7359db29023dd64f5f6152cfae2c901675b31e31c5573e5e7d5"
+    },
+    {
+      "path": "review-packages/native-v1/enrollment.json",
+      "bytes": 525,
+      "sha256": "14531ac8158d6cccf25f8ae626d572f0b527b48b5f5f2751def7d5a67706421c"
+    },
+    {
+      "path": "review-packages/native-v1/workflow.json",
+      "bytes": 2956,
+      "sha256": "63564acdb8d1220888cbf4bd015c34eb6524fde4319a0a6106346148101fc5bd"
+    },
+    {
+      "path": "review-packages/native-v1/upstream-provenance.md",
+      "bytes": 187858,
+      "sha256": "1943cc245474465b1c64964b3b5c93a1b72228a95506ac2217f754a6cd098792"
+    }
+  ]
+}

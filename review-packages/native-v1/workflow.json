@@ -1,0 +1,81 @@
+{
+  "name": "Native review",
+  "on": {
+    "pull_request_target": {
+      "branches": ["main"],
+      "types": ["opened", "synchronize"]
+    }
+  },
+  "permissions": {},
+  "concurrency": {
+    "group": "native-review-${{ github.repository_id }}-${{ github.event.pull_request.number }}",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "preflight": {
+      "if": "${{ false }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      "permissions": {"contents": "read", "actions": "read", "pull-requests": "read"},
+      "outputs": {
+        "eligible": "${{ steps.claim.outputs.eligible }}",
+        "head": "${{ steps.claim.outputs.head }}",
+        "base": "${{ steps.claim.outputs.base }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {"ref": "${{ github.sha }}", "persist-credentials": false}
+        },
+        {
+          "id": "claim",
+          "uses": "./.github/actions/native-review-intake"
+        }
+      ]
+    },
+    "factory": {
+      "needs": "preflight",
+      "if": "${{ needs.preflight.outputs.eligible == 'true' && needs.preflight.outputs.head == github.event.pull_request.head.sha && needs.preflight.outputs.base == github.sha }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 20,
+      "permissions": {"contents": "read", "actions": "read", "pull-requests": "write"},
+      "steps": [
+        {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {"ref": "${{ github.sha }}", "persist-credentials": false}
+        },
+        {
+          "id": "recheck",
+          "uses": "./.github/actions/native-review-intake",
+          "with": {"mode": "recheck"}
+        },
+        {
+          "id": "review",
+          "if": "${{ steps.recheck.outputs.eligible == 'true' && steps.recheck.outputs.head == github.event.pull_request.head.sha && steps.recheck.outputs.base == github.sha }}",
+          "uses": "Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274",
+          "with": {
+            "factory_api_key": "${{ secrets.FACTORY_API_KEY }}",
+            "github_token": "${{ github.token }}",
+            "automatic_review": "true",
+            "automatic_security_review": "false",
+            "review_auto_triggers": "opened,synchronize",
+            "review_drafts": "true",
+            "use_sticky_comment": "true",
+            "auto_fix": "false",
+            "fix_mode": "off",
+            "ci_steward": "false",
+            "include_suggestions": "false",
+            "review_diagram": "false",
+            "show_full_output": "false",
+            "upload_debug_artifacts": "false"
+          }
+        },
+        {
+          "if": "${{ !cancelled() && steps.review.outcome == 'success' }}",
+          "uses": "./.github/actions/native-review-observe",
+          "with": {"publication_contract": "dev-normalized-publication/v1"}
+        }
+      ]
+    }
+  }
+}
