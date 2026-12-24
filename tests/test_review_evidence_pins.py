@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from repo_platform.review_evidence_pins import Member, ReleasePin, prepare_tree, verify_release
 from repo_platform.dev_native_review import DEV_REPOSITORY_ID, DevSource, MANIFEST as DEV_MANIFEST
+from repo_platform import native_review_release as release
 
 
 SCOPE = "scripts/scope.py"
@@ -257,6 +258,132 @@ class GitDistributionTests(TestCase):
         return subprocess.run([sys.executable, "-I", "-B", str(script), "--dev-source", str(self.source),
                                "--destination", str(self.target), "--base", base, "--before", before,
                                "--after", after, *extra], capture_output=True, text=True, env=self.env)
+
+    def test_distribution_pin_install_repeat_adopt_update_and_reverse(self):
+        root = Path(__file__).resolve().parents[1]
+        platform = self.root / "distribution"
+        platform.mkdir()
+        self.git(platform, "init", "-q")
+        options = ["--distribution-source", str(platform)]
+        files = {path: path.encode() + b"\n" for path in DEV_FILES}
+        companions = {path: path.encode() + b" fixture\n" for path in release.COMPANIONS}
+        artifacts = {path: (root / path).read_bytes() for path in release.ARTIFACTS}
+        for path, data in companions.items():
+            self.write(self.source, path, data)
+        for path, data in artifacts.items():
+            self.write(platform, path, data)
+
+        def rows(entries):
+            return [{"path": path, "bytes": len(data), "sha256": digest(data)} for path, data in entries.items()]
+
+        def publish(dev_pin, **overrides):
+            manifest = {"schema": release.SCHEMA, "activation": "inactive",
+                        "dev": {"repository_id": DEV_REPOSITORY_ID, "pin": dev_pin, "companions": rows(companions)},
+                        "artifacts": rows(artifacts)} | overrides
+            raw = json.dumps(manifest).encode()
+            self.write(platform, release.MANIFEST, raw)
+            return f"{self.commit(platform)}:{digest(raw)}"
+
+        def tree(base, before, after):
+            prepared = self.cli(base, before, after, *options)
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            return prepared.stdout.strip()
+
+        dev = self.dev_package(files)
+        initial = publish(dev)
+        for path in CONTROL_PATHS:
+            self.write(self.target, path, f"user-owned: {path}\n".encode())
+        base = self.commit(self.target)
+        self.write(self.target, ENROLLMENT, b"dirty owner settings\n")
+        index = (self.target / ".git/index").read_bytes()
+        refs = self.git(self.target, "for-each-ref")
+        installed_tree = tree(base, "absent", initial)
+        installed = self.commit_tree(self.target, installed_tree)
+        self.assertEqual(tree(installed, initial, initial), installed_tree)
+        self.assertEqual(self.git(self.target, "diff", "--name-only", base, installed).decode().splitlines(),
+                         sorted(DEV_FILES))
+        for path, data in files.items():
+            self.assertEqual(self.blob(installed, path), data)
+        for path in CONTROL_PATHS:
+            self.assertEqual(self.blob(installed, path), self.blob(base, path))
+        next_pin = publish(self.dev_package(files | {DEV_FILES[-1]: b"fixture successor\n"}))
+        updated = self.commit_tree(self.target, tree(installed, initial, next_pin))
+        self.assertEqual(self.blob(updated, DEV_FILES[-1]), b"fixture successor\n")
+        self.assertEqual(tree(updated, next_pin, initial), installed_tree)
+        self.assertEqual(tree(installed, initial, "absent"), self.git(
+            self.target, "rev-parse", f"{base}^{{tree}}").decode().strip())
+        self.assertEqual((self.target / ".git/index").read_bytes(), index)
+        self.assertEqual(self.git(self.target, "for-each-ref"), refs)
+        self.assertEqual((self.target / ENROLLMENT).read_bytes(), b"dirty owner settings\n")
+
+        wrong = initial.split(":")[0] + ":" + "0" * 64
+        wrong_dev = {"repository_id": 123, "pin": dev, "companions": rows(companions)}
+        stale = {"repository_id": DEV_REPOSITORY_ID, "pin": dev,
+                 "companions": rows(companions | {release.COMPANIONS[0]: b"other content"})}
+        self.write(platform, release.ARTIFACTS[-1], b"altered template\n")
+        changed = publish(dev)
+        self.write(platform, release.ARTIFACTS[-1], artifacts[release.ARTIFACTS[-1]])
+        for pin, expected in ((dev, "Git objects"), (wrong, "manifest differs"),
+                              (changed, "member differs"), (publish(dev, dev=wrong_dev), "selection"),
+                              (publish(dev, dev=stale), "companion differs"),
+                              (publish(dev, activation="enabled"), "inactive")):
+            with self.subTest(expected=expected):
+                refused = self.cli(base, "absent", pin, *options)
+                self.assertEqual(refused.returncode, 1, refused.stdout)
+                self.assertIn(expected, refused.stderr)
+        self.write(self.target, DEV_FILES[0], b"repository-owned guidance\n")
+        refused = self.cli(self.commit(self.target), "absent", initial, *options)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("preimage", refused.stderr)
+
+    def test_distribution_workflow_is_dormant_with_protected_events_and_safe_defaults(self):
+        root = Path(__file__).resolve().parents[1] / release.PACKAGE
+        defaults, enrollment, workflow = (json.loads((root / file).read_bytes()) for file in
+                                          ("defaults.json", "enrollment.json", "workflow.json"))
+        self.assertIs(defaults["activation"], False)
+        self.assertIsNone(defaults["selected_provider"])
+        self.assertEqual(defaults["fallback"], [])
+        self.assertIs(enrollment["activation"], False)
+        self.assertIsNone(enrollment["repository_id"])
+        selector = enrollment["signer_policy_addition"]["@native-v1"]
+        self.assertEqual(selector, dict.fromkeys(("provider", "workflow_ref", "instructions_sha256",
+                                                  "rubric_sha256", "policy_sha256", "policy")))
+        self.assertEqual(workflow["on"], {"pull_request_target": {"branches": ["main"],
+                                                                "types": ["opened", "synchronize"]}})
+        self.assertEqual(workflow["permissions"], {})
+        self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
+        preflight, factory = (workflow["jobs"][key] for key in ("preflight", "factory"))
+        self.assertEqual(preflight["if"], "${{ false }}")
+        self.assertEqual(factory["needs"], "preflight")
+        for job in (preflight, factory):
+            self.assertEqual(job["steps"][0]["with"], {"ref": "${{ github.sha }}", "persist-credentials": False})
+            self.assertEqual(job["permissions"]["contents"], "read")
+        stock, = [step for step in factory["steps"] if step.get("uses") == defaults["factory_action"]]
+        self.assertIn("steps.recheck.outputs.eligible", stock["if"])
+        self.assertEqual({k: stock["with"][k] for k in defaults["factory_inputs"]}, defaults["factory_inputs"])
+        self.assertEqual({k: stock["with"][k] for k in ("auto_fix", "fix_mode", "ci_steward", "include_suggestions")},
+                         {"auto_fix": "false", "fix_mode": "off", "ci_steward": "false", "include_suggestions": "false"})
+        observer, = [step for step in factory["steps"] if step.get("uses") == "./.github/actions/native-review-observe"]
+        self.assertEqual(defaults["signed_publication"], {
+            "contract": "dev-normalized-publication/v1", "helper": "publish_normalized_review",
+            "deadline_source": "authenticated-evidence-start-plus-selected-max-age",
+            "post_refresh_paths": ["/git/tags", "/git/refs"], "uncertain_outcome": "reconcile-without-replay",
+        })
+        self.assertEqual(observer["with"], {"publication_contract": defaults["signed_publication"]["contract"]})
+
+    def test_committed_release_manifest_binds_every_distribution_artifact(self):
+        root = Path(__file__).resolve().parents[1]
+        manifest = json.loads((root / release.MANIFEST).read_bytes())
+        self.assertEqual(set(manifest), {"schema", "activation", "dev", "artifacts"})
+        self.assertEqual(manifest["schema"], release.SCHEMA)
+        self.assertEqual(manifest["activation"], "inactive")
+        self.assertEqual(manifest["dev"]["repository_id"], DEV_REPOSITORY_ID)
+        self.assertRegex(manifest["dev"]["pin"], r"\A[0-9a-f]{40}:[0-9a-f]{64}\Z")
+        self.assertEqual([row["path"] for row in manifest["dev"]["companions"]], list(release.COMPANIONS))
+        self.assertEqual(manifest["artifacts"], [
+            {"path": path, "bytes": len(data), "sha256": digest(data)}
+            for path in release.ARTIFACTS for data in [(root / path).read_bytes()]
+        ])
 
     def test_real_cli_prepares_updates_and_recovers_dev_format_source(self):
         payloads = {path: path.encode() + b"\n" for path in DEV_FILES}

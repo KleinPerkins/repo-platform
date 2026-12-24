@@ -43,15 +43,15 @@ def unique(pairs):
     return out
 
 
-class DevSource:
-    """Offline reader for objects fetched independently from the immutable Dev repository."""
+class GitReleaseSource:
+    """Read a closed set of blobs from independently obtained SHA-1 Git objects."""
 
     def __init__(self, repository):
         self.repository = Path(repository).resolve(strict=True)
         if self.git("rev-parse", "--show-prefix") != b"\n":
-            raise ValueError("Dev source must be an exact Git repository root")
+            raise ValueError(f"{self.name} source must be an exact Git repository root")
         if self.git("rev-parse", "--show-object-format=storage") != b"sha1\n":
-            raise ValueError("the Dev v1 package requires a SHA-1 source repository")
+            raise ValueError(f"the {self.name} v1 package requires a SHA-1 source repository")
         self.entries = {}
 
     def git(self, *argv):
@@ -63,40 +63,46 @@ class DevSource:
             env=env, check=False,
         )
         if result.returncode:
-            raise ValueError(f"could not read exact Dev Git objects ({argv[0]})")
+            raise ValueError(f"could not read exact {self.name} Git objects ({argv[0]})")
         return result.stdout
 
     def entry(self, revision, path):
         if not isinstance(revision, str) or not re.fullmatch(DEV_COMMIT_ID, revision):
-            raise ValueError("an exact Dev SHA-1 commit ID is required")
+            raise ValueError(f"an exact {self.name} SHA-1 commit ID is required")
         if revision not in self.entries:
             if self.git("cat-file", "-t", revision) != b"commit\n":
-                raise ValueError("the Dev package pin is not a commit")
+                raise ValueError(f"the {self.name} package pin is not a commit")
             resolved = self.git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}").strip()
             if resolved != revision.encode("ascii"):
-                raise ValueError("the Dev package pin does not identify the exact commit")
-            rows = self.git("ls-tree", "-lz", "--full-tree", revision, "--", MANIFEST, *MANAGED_PATHS)
+                raise ValueError(f"the {self.name} package pin does not identify the exact commit")
+            rows = self.git("ls-tree", "-lz", "--full-tree", revision, "--", *self.paths)
             entries = {}
             for row in rows.rstrip(b"\0").split(b"\0") if rows else ():
                 info, name = row.split(b"\t", 1)
                 mode, kind, oid, size = info.split()
                 if (mode, kind) != (b"100644", b"blob"):
-                    raise ValueError("the Dev package members must be regular Git blobs")
+                    raise ValueError(f"the {self.name} package members must be regular Git blobs")
                 entries[name.decode("ascii")] = mode.decode("ascii"), oid.decode("ascii"), int(size)
             self.entries[revision] = entries
         try:
             return self.entries[revision][path]
         except KeyError:
-            raise ValueError(f"the Dev commit is missing an exact file: {path}") from None
+            raise ValueError(f"the {self.name} commit is missing an exact file: {path}") from None
 
     def read(self, source_id, revision, path):
-        if source_id != DEV_REPOSITORY_ID or path not in (*MANAGED_PATHS, MANIFEST):
-            raise ValueError("unexpected Dev native-review source identity or path")
+        if source_id != self.source_id or path not in self.paths:
+            raise ValueError(f"unexpected {self.name} native-review source identity or path")
         mode, oid, size = self.entry(revision, path)
         data = self.git("cat-file", "blob", oid)
         if len(data) != size:
-            raise ValueError(f"the Dev Git blob does not match its recorded size: {path}")
+            raise ValueError(f"the {self.name} Git blob does not match its recorded size: {path}")
         return mode, data
+
+
+class DevSource(GitReleaseSource):
+    name = "Dev"
+    source_id = DEV_REPOSITORY_ID
+    paths = (MANIFEST, *MANAGED_PATHS)
 
     def decode(self, release, data):
         receipt = json.loads(data, object_pairs_hook=unique)
