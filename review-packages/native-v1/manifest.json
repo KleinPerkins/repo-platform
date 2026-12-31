@@ -3,7 +3,7 @@
   "activation": "inactive",
   "dev": {
     "repository_id": 1459458379,
-    "pin": "7419b2c008436a0965dc833496d445d6b33da9ab:35c932f13e9bf2f3a3b2d21926c4962b3318f12f266613a5307f1a4a6ba1c3df",
+    "pin": "11b0b664092e84f7e27b6925649b8a8cb6a21ecc:efcb4f4ca3096f6afc9c6202e85c21b4c28fa77d32b4e84202add77ffded42fc",
     "companions": [
       {
         "path": "scripts/delivery_v1/ci.py",
@@ -25,8 +25,8 @@
   "artifacts": [
     {
       "path": "docs/runbooks/native-review-package.md",
-      "bytes": 11254,
-      "sha256": "3b142a6d5866de6bbb5ae8582fdccd81da250b1b393318027dfbb7026cae7e60"
+      "bytes": 11482,
+      "sha256": "cee8b290955704e92101ea0a47ce057955e3e992b18d2bef8845cebc8c66608f"
     },
     {
       "path": "review-packages/native-v1/defaults.json",
@@ -45,8 +45,8 @@
     },
     {
       "path": "review-packages/native-v1/upstream-provenance.md",
-      "bytes": 187858,
-      "sha256": "1943cc245474465b1c64964b3b5c93a1b72228a95506ac2217f754a6cd098792"
+      "bytes": 225777,
+      "sha256": "b8e06eb8840eedbd180a362b2d5f463cbda983dcf1bfd5a7242cae00b503a3ec"
     }
   ]
 }
