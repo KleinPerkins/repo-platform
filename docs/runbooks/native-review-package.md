@@ -18,15 +18,17 @@ selections, and it ships no signer, token, review writer or merge authority.
 
 ## Verify the upstream audit copy
 
-For this release, check [Dev #87](https://github.com/KleinPerkins/dev/pull/87),
-its [complete H7 witness](https://github.com/KleinPerkins/dev/pull/87#issuecomment-8026921714),
-the [App approval](https://github.com/KleinPerkins/dev/pull/87#pullrequestreview-6493685283),
-the [verified signed squash](https://github.com/KleinPerkins/dev/commit/7419b2c008436a0965dc833496d445d6b33da9ab)
-and [original main CI](https://github.com/KleinPerkins/dev/actions/runs/51549547612/attempts/1).
-The reviewed H7 and protected squash must have the same exact tree, and the
-original successful main run must name that squash. Check these independently
-of the distribution using authenticated GitHub reads; a digest in this release
-does not attest to signer identity, protected-main delivery, or CI.
+For this release, check [Dev #89](https://github.com/KleinPerkins/dev/pull/89),
+its [complete NR-019 witness](https://github.com/KleinPerkins/dev/pull/89#issuecomment-8243416282),
+the [App approval](https://github.com/KleinPerkins/dev/pull/89#pullrequestreview-6570012068),
+the [verified signed squash](https://github.com/KleinPerkins/dev/commit/11b0b664092e84f7e27b6925649b8a8cb6a21ecc)
+and [original main CI](https://github.com/KleinPerkins/dev/actions/runs/52898338314/attempts/1).
+The reviewed integration and protected squash must have the same exact tree,
+and the original successful main run must name that squash. Check these
+independently of the distribution using authenticated GitHub reads; a digest
+in this release does not attest to signer identity, protected-main delivery,
+or CI. For the prior Dev #87 release, use the
+[runbook at the prior distribution commit](https://github.com/KleinPerkins/repo-platform/blob/51e672adc856089a4ab991820d426365542ba11b/docs/runbooks/native-review-package.md).
 
 With both independently obtained Git sources and the approved distribution
 pin, run:
